@@ -1,0 +1,86 @@
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import matplotlib.pyplot as plt
+import numpy as np
+
+# ===========================
+# 1. Simulate Kylo's data
+# ===========================
+np.random.seed(42)
+torch.manual_seed(42)
+
+n_weeks = 100
+
+# Simulate counts of Luke and Rey encounters per week
+luke_counts = np.random.poisson(2.0, size=n_weeks)
+rey_counts = np.random.poisson(2.0, size=n_weeks)
+
+X = np.stack([luke_counts, rey_counts], axis=1)  # shape (100,2)
+X_tensor = torch.tensor(X, dtype=torch.float32)
+
+# True parameters (intercepts + effects)
+B_true = np.array([
+    [ 0.6,  0.3,  0.0, -0.2],  # intercepts
+    [ 0.8,  0.5, -0.2, -0.6],  # Luke effect
+    [-0.6,  0.5, -0.3,  0.9],  # Rey effect
+])
+
+# Compute logits
+logits = (B_true[0] + X[:,0:1]*B_true[1] + X[:,1:2]*B_true[2]).T  # shape (4, 100)
+probs = np.exp(logits.T)
+probs /= probs.sum(axis=1, keepdims=True)
+
+# Sample meals according to probabilities
+y_indices = [np.random.choice(4, p=p) for p in probs]
+y_tensor = torch.tensor(y_indices, dtype=torch.long)
+
+# ===========================
+# 2. Define model
+# ===========================
+class KyloSoftmaxModel(nn.Module):
+    def __init__(self, input_dim, output_dim):
+        super().__init__()
+        self.linear = nn.Linear(input_dim, output_dim)  # includes bias automatically
+    
+    def forward(self, x):
+        return self.linear(x)  # logits; softmax will be applied in loss
+
+model = KyloSoftmaxModel(input_dim=2, output_dim=4)
+
+# ===========================
+# 3. Training setup
+# ===========================
+criterion = nn.CrossEntropyLoss()  # includes softmax internally
+optimizer = optim.Adam(model.parameters(), lr=0.05)
+n_epochs = 500
+
+for epoch in range(n_epochs):
+    optimizer.zero_grad()
+    logits = model(X_tensor)
+    loss = criterion(logits, y_tensor)
+    loss.backward()
+    optimizer.step()
+    
+    if (epoch+1) % 100 == 0:
+        print(f"Epoch {epoch+1}/{n_epochs} - Loss: {loss.item():.4f}")
+
+# ===========================
+# 4. Inspect learned parameters
+# ===========================
+print("Learned weights (rows = outputs: asp, milk, appl, steak):")
+print(model.linear.weight.data)
+print("Learned biases:")
+print(model.linear.bias.data)
+
+# ===========================
+# 5. Demo: probability simplex
+# ===========================
+# We'll show predicted probabilities for a few example counts
+example_weeks = torch.tensor([[0,0],[2,0],[0,2],[2,2],[5,3]], dtype=torch.float32)
+with torch.no_grad():
+    logits_demo = model(example_weeks)
+    probs_demo = torch.softmax(logits_demo, dim=1).numpy()
+
+for i, week in enumerate(example_weeks):
+    print(f"Luke={week[0]}, Rey={week[1]} -> probs (asp, milk, appl, steak) = {probs_demo[i]}")
